@@ -13,6 +13,8 @@ from app.core.logging import get_logger
 logger = get_logger(__name__)
 router = APIRouter()
 agent_service = AgentService()
+MAX_AUDIO_BYTES = 10 * 1024 * 1024
+TRANSCRIPTION_TIMEOUT_SECONDS = 30
 
 
 @router.post("/query")
@@ -54,22 +56,42 @@ async def query_copilot(
 
     return EventSourceResponse(event_generator())
 
+
 @router.post("/transcribe")
 async def transcribe_voice(
     file: UploadFile = File(...),
 ):
-    """Takes an audio file upload and returns the transcribed text using Gemini."""
+    """Return a transcript for an uploaded audio recording."""
+    mime_type = (file.content_type or "audio/webm").split(";", 1)[0].strip().lower()
+    if mime_type == "application/octet-stream":
+        mime_type = "audio/webm"
+    if not mime_type.startswith("audio/"):
+        raise HTTPException(status_code=415, detail="Upload an audio recording.")
+
+    content = await file.read(MAX_AUDIO_BYTES + 1)
+    if not content:
+        raise HTTPException(status_code=400, detail="The audio recording is empty.")
+    if len(content) > MAX_AUDIO_BYTES:
+        raise HTTPException(status_code=413, detail="Audio recordings must be 10 MiB or smaller.")
+
+    # Safari records AAC in an audio-only MP4 container. Gemini labels it M4A.
+    if mime_type == "audio/mp4":
+        mime_type = "audio/m4a"
+
     try:
-        content = await file.read()
-        mime_type = file.content_type or "audio/webm"
-        
         extraction_service = ExtractionService()
-        transcription = await extraction_service.transcribe_audio(content, mime_type)
-        
-        return {"text": transcription}
-    except Exception as e:
-        logger.error("Error transcribing audio", error=str(e))
-        raise HTTPException(status_code=500, detail=str(e))
+        transcription = await asyncio.wait_for(
+            extraction_service.transcribe_audio(content, mime_type),
+            timeout=TRANSCRIPTION_TIMEOUT_SECONDS,
+        )
+    except TimeoutError as exc:
+        logger.warning("Audio transcription timed out")
+        raise HTTPException(status_code=504, detail="Audio transcription timed out.") from exc
+    except Exception as exc:
+        logger.error("Error transcribing audio", error=str(exc))
+        raise HTTPException(status_code=502, detail="Could not transcribe the recording.") from exc
+    return {"text": transcription}
+
 
 @router.post("/identify-equipment")
 async def identify_equipment(

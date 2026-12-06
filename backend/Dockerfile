@@ -17,9 +17,10 @@ ENV PATH="/root/.local/bin:${PATH}"
 
 COPY pyproject.toml .
 
-# Generate requirements file and install dependencies using uv
-RUN uv pip compile pyproject.toml -o requirements.txt && \
-    pip install --no-cache-dir --target=/app/wheels -r requirements.txt
+# Cloud Run uses CPU-only document inference by default.
+RUN uv pip install --no-cache --target /app/wheels \
+    --index https://download.pytorch.org/whl/cpu \
+    -r pyproject.toml
 
 # Stage 2: Final minimal image
 FROM python:3.11-slim
@@ -45,4 +46,4 @@ COPY . /app
 
 EXPOSE 8000
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

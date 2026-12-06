@@ -46,6 +46,8 @@ class AgentService:
     ) -> None:
         """Best-effort write to the audit history log. Never raises - a logging failure must
         not break the user-facing chat response."""
+        if settings.PUBLIC_DEMO_MODE:
+            return
         try:
             HistoryRepository(session).log_query(
                 query_type=query_type,

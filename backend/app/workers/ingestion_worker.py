@@ -297,7 +297,7 @@ class IngestionWorker:
                 
                 # A. Write parent document node
                 doc_node_props = {
-                    "name": os.path.basename(file_path),
+                    "name": INGESTION_JOBS[job_id]["file_name"],
                     "path": file_path,
                     "type": "Image" if is_image else "Text",
                 }

@@ -48,7 +48,7 @@ def clean_schema(schema: dict) -> dict:
 
 
 class ExtractionService:
-    """Orchestrates structured entity and relationship extraction from files using Gemini 2.5 Pro."""
+    """Orchestrates structured entity and relationship extraction from files using Gemini."""
 
     def __init__(self):
         # Fallback to mock mode if no api key or mock placeholder is present
@@ -69,7 +69,10 @@ class ExtractionService:
         try:
             contents: List[Any] = [
                 types.Part.from_bytes(data=audio_bytes, mime_type=mime_type),
-                "Transcribe this audio precisely. Return only the transcription text, nothing else.",
+                "Transcribe the spoken words verbatim in their original language. "
+                "Preserve equipment tag letters and numbers as spoken. "
+                "Return only the transcript, with no timestamps or speaker labels. "
+                "If there is no intelligible speech, return an empty response.",
             ]
             response = await self.client.aio.models.generate_content(
                 model=settings.GEMINI_LIGHTWEIGHT_MODEL,
@@ -177,7 +180,7 @@ class ExtractionService:
 
             logger.info(
                 "Requesting structured extraction from Gemini API",
-                model=settings.GEMINI_REASONING_MODEL,
+                model=settings.GEMINI_EXTRACTION_MODEL,
                 input_mode="vision" if image_bytes else "text"
             )
 
@@ -190,7 +193,7 @@ class ExtractionService:
             for attempt in range(6):
                 try:
                     response = await self.client.aio.models.generate_content(
-                        model=settings.GEMINI_REASONING_MODEL,
+                        model=settings.GEMINI_EXTRACTION_MODEL,
                         contents=contents,
                         config=types.GenerateContentConfig(
                             system_instruction=system_instruction,
@@ -265,7 +268,7 @@ class ExtractionService:
             for attempt in range(6):
                 try:
                     response = await self.client.aio.models.generate_content(
-                        model=settings.GEMINI_REASONING_MODEL,
+                        model=settings.GEMINI_EXTRACTION_MODEL,
                         contents=contents,
                     )
                     if not response.text:

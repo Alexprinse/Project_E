@@ -1,0 +1,8 @@
+.env
+.env.*
+!.env.example
+.git
+.next
+node_modules
+*.tsbuildinfo
+.DS_Store

@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     APP_NAME: str = "Project E - Knowledge Intelligence Platform"
     ENVIRONMENT: Literal["development", "staging", "production"] = "development"
     LOG_LEVEL: Literal["debug", "info", "warning", "error"] = "info"
+    PUBLIC_DEMO_MODE: bool = False
 
     # Database
     NEO4J_URI: str = Field(default="bolt://localhost:7687")
@@ -28,6 +29,11 @@ class Settings(BaseSettings):
     VOYAGE_EMBED_MODEL: str = "voyage-4"
     GEMINI_REASONING_MODEL: str = "gemini-3.1-flash-lite"
     GEMINI_LIGHTWEIGHT_MODEL: str = "gemini-3.1-flash-lite"
+    GEMINI_EXTRACTION_MODEL: str = "gemini-3.5-flash-lite"
+    GOOGLE_CLOUD_PROJECT: str = ""
+    GOOGLE_CLOUD_LOCATION: str = "us-central1"
+    GEMINI_LIVE_MODEL: str = "gemini-3.8-live"
+    GEMINI_CAPTION_LOCATION: str = "us"
 
     # Worker Settings
     INGESTION_CONCURRENCY: int = 4

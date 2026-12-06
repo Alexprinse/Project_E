@@ -9,6 +9,7 @@ export interface Message {
   citations?: Citation[];
   image_url?: string;
   is_identification?: boolean;
+  is_live_voice?: boolean;
   identification_data?: any;
 }
 
@@ -185,6 +186,30 @@ export function useStreamingChat() {
     setLoading(false);
   }, []);
 
+  const addLiveVoiceTurn = useCallback(({ question, answer, sources, captionUnavailable }: {
+    question: string;
+    answer: string;
+    sources: Citation[];
+    captionUnavailable?: boolean;
+  }) => {
+    const turn: Message[] = [];
+    if (question) turn.push({ role: "user", content: question });
+    if (answer || captionUnavailable) {
+      turn.push({
+        role: "assistant",
+        content: answer || "No transcript available for this spoken reply.",
+        citations: sources,
+        is_live_voice: true,
+      });
+    }
+    if (!turn.length) return;
+    setMessages((previous) => [...previous, ...turn]);
+    setCitations(sources);
+    setConfidence(null);
+    setExecutionTime(null);
+    setInternalStatus("");
+  }, []);
+
   const submitIdentificationImage = useCallback(async (file: File) => {
     abortControllerRef.current?.abort();
     const controller = new AbortController();
@@ -261,6 +286,7 @@ export function useStreamingChat() {
     sendMessage,
     submitIdentificationImage,
     clearChat,
+    addLiveVoiceTurn,
     executionTime,
   };
 }

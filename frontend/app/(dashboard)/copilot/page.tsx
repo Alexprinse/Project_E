@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useMemo } from "react";
 import {
   Send,
   Terminal,
@@ -12,6 +12,8 @@ import {
   History as HistoryIcon,
   X,
   Mic,
+  AudioLines,
+  Square,
   Bot,
   User,
   BarChart2,
@@ -24,7 +26,9 @@ import { Badge } from "@/components/ui/badge";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { Tabs } from "@/components/ui/tabs";
 import { EmptyState } from "@/components/ui/empty-state";
-import { useStreamingChat } from "@/hooks/use-streaming-chat";
+import { useStreamingChat, type Message } from "@/hooks/use-streaming-chat";
+import { useLiveVoice } from "@/hooks/use-live-voice";
+import { useVoiceDictation } from "@/hooks/use-voice-dictation";
 import { ConfidenceBadge, CitationList } from "@/components/features/copilot/citation-confidence";
 import { HistoryPanel } from "@/components/features/copilot/history-panel";
 import { EquipmentIdentificationCard } from "@/components/features/copilot/equipment-identification-card";
@@ -200,120 +204,8 @@ const SUGGESTED_PROMPTS = [
   "Instrumentation specs for valve 062-V1058?",
 ];
 
-function useMicrophone(onTranscriptionResult: (text: string) => void) {
-  const [isRecording, setIsRecording] = useState(false);
-  const [isTranscribing, setIsTranscribing] = useState(false);
-  const [duration, setDuration] = useState(0);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
-
-  const startRecording = async () => {
-    setErrorMsg(null);
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mediaRecorder = new MediaRecorder(stream);
-      mediaRecorderRef.current = mediaRecorder;
-      audioChunksRef.current = [];
-
-      mediaRecorder.ondataavailable = (event) => {
-        if (event.data.size > 0) {
-          audioChunksRef.current.push(event.data);
-        }
-      };
-
-      mediaRecorder.onstop = async () => {
-        setIsRecording(false);
-        if (timerRef.current) clearInterval(timerRef.current);
-        setDuration(0);
-
-        const audioBlob = new Blob(audioChunksRef.current, { type: mediaRecorder.mimeType });
-        audioChunksRef.current = [];
-        
-        // Stop all tracks to release mic
-        stream.getTracks().forEach(track => track.stop());
-
-        if (audioBlob.size > 0) {
-          setIsTranscribing(true);
-          try {
-            const formData = new FormData();
-            formData.append("file", audioBlob, "recording.webm");
-
-            const res = await fetch(`${env.NEXT_PUBLIC_API_URL}/api/v1/copilot/transcribe`, {
-              method: "POST",
-              body: formData,
-            });
-
-            if (!res.ok) throw new Error("Transcription failed");
-            const data = await res.json();
-            
-            if (data.text) {
-              onTranscriptionResult(data.text);
-            } else {
-              setErrorMsg("Transcription returned empty. Please try speaking clearly.");
-            }
-          } catch (err) {
-            console.error("Transcription error:", err);
-            setErrorMsg("Failed to transcribe audio. Please try again.");
-          } finally {
-            setIsTranscribing(false);
-          }
-        }
-      };
-
-      mediaRecorder.start();
-      setIsRecording(true);
-      
-      timerRef.current = setInterval(() => {
-        setDuration((prev) => {
-          if (prev >= 59) {
-            stopRecording();
-            return 60;
-          }
-          return prev + 1;
-        });
-      }, 1000);
-      
-    } catch (err) {
-      console.error("Microphone access error:", err);
-      setErrorMsg("Microphone access denied — enable it in your browser settings to use voice input.");
-    }
-  };
-
-  const stopRecording = () => {
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state === "recording") {
-      mediaRecorderRef.current.stop();
-    }
-  };
-
-  const toggleRecording = () => {
-    if (isRecording) stopRecording();
-    else startRecording();
-  };
-
-  useEffect(() => {
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
-      if (mediaRecorderRef.current && mediaRecorderRef.current.state === "recording") {
-        mediaRecorderRef.current.stop();
-      }
-    };
-  }, []);
-
-  return {
-    isRecording,
-    isTranscribing,
-    duration,
-    errorMsg,
-    toggleRecording,
-    setErrorMsg
-  };
-}
-
 export default function CopilotPage() {
-  const { messages, loading, status, citations, confidence, sendMessage, submitIdentificationImage, clearChat, executionTime } =
+  const { messages: completedMessages, loading, status, citations, confidence, sendMessage, submitIdentificationImage, clearChat, addLiveVoiceTurn, executionTime } =
     useStreamingChat();
 
   const [input, setInput] = useState("");
@@ -346,10 +238,30 @@ export default function CopilotPage() {
   const [keywordLoading, setKeywordLoading] = useState(false);
   const [keywordTime, setKeywordTime] = useState<number | null>(null);
 
-  const { isRecording, isTranscribing, duration, errorMsg, toggleRecording, setErrorMsg } = useMicrophone((transcribedText) => {
-    setInput(transcribedText);
+  const voice = useVoiceDictation((transcript) => {
+    setInput((draft) => draft.trimEnd() ? `${draft.trimEnd()} ${transcript}` : transcript);
     inputRef.current?.focus();
   });
+  const voiceBusy = voice.status !== "idle";
+  const live = useLiveVoice(addLiveVoiceTurn);
+  const messages = useMemo(() => {
+    const { question, answer } = live.transcript;
+    const preview: Message[] = [];
+    if (question.trim()) preview.push({ role: "user", content: question });
+    if (answer.trim()) preview.push({ role: "assistant", content: answer });
+    return preview.length ? [...completedMessages, ...preview] : completedMessages;
+  }, [completedMessages, live.transcript]);
+  const liveActive = live.status !== "idle";
+  const liveButtonLabel = liveActive ? "End live voice" : "Start live voice";
+  const liveStatus = {
+    idle: "",
+    connecting: "Connecting to Gemini Live…",
+    listening: "Listening. Ask a maintenance question.",
+    searching: "Searching maintenance documents…",
+    speaking: "MARG is speaking.",
+  }[live.status];
+  const isRecording = voice.status === "recording";
+  const voiceButtonLabel = isRecording ? "Stop and transcribe recording" : "Start voice recording";
 
   const [viewportHeight, setViewportHeight] = useState("100%");
 
@@ -397,17 +309,17 @@ export default function CopilotPage() {
 
   // Auto-close sources/history sheets only when a NEW message arrives (query submitted),
   // NOT when a sheet is toggled open (which would immediately close it).
-  const prevMsgCount = React.useRef(messages.length);
+  const prevMsgCount = React.useRef(completedMessages.length);
   useEffect(() => {
-    if (messages.length > prevMsgCount.current) {
+    if (completedMessages.length > prevMsgCount.current) {
       setShowSources(false);
       setShowHistory(false);
     }
-    prevMsgCount.current = messages.length;
-  }, [messages.length]);
+    prevMsgCount.current = completedMessages.length;
+  }, [completedMessages.length]);
 
   const handleQuerySubmit = (query: string) => {
-    if (!query.trim() || loading) return;
+    if (!query.trim() || loading || voiceBusy || liveActive) return;
     sendMessage(query, compareMode ? "keyword-comparison" : "copilot");
 
     if (compareMode) {
@@ -463,7 +375,7 @@ export default function CopilotPage() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (loading) return;
+    if (loading || voiceBusy || liveActive) return;
     
     if (selectedImage) {
       submitIdentificationImage(selectedImage);
@@ -531,7 +443,7 @@ export default function CopilotPage() {
                 setKeywordTime(null);
                 setShowHistory(false);
               }}
-              disabled={loading}
+              disabled={loading || liveActive}
               className={`inline-flex items-center gap-1.5 text-[10px] font-display font-semibold uppercase tracking-wider
                           border rounded-lg px-3 py-1.5 transition-all duration-150 min-h-[32px] tap-target
                           disabled:opacity-50 disabled:cursor-not-allowed
@@ -548,7 +460,7 @@ export default function CopilotPage() {
               <Button
                 variant="ghost"
                 size="sm"
-                disabled={loading}
+                disabled={loading || liveActive}
                 onClick={() => {
                   clearChat();
                   setKeywordResults([]);
@@ -587,6 +499,7 @@ export default function CopilotPage() {
                   <button
                     key={i}
                     onClick={() => handleQuerySubmit(prompt)}
+                    disabled={voiceBusy || liveActive}
                     className="w-full text-left text-xs font-mono p-3.5 rounded-lg border border-border bg-muted/10
                                hover:border-primary/30 hover:bg-primary/5 text-foreground/80
                                flex justify-between items-center group min-h-[48px] tap-target transition-all duration-150"
@@ -729,8 +642,9 @@ export default function CopilotPage() {
               {messages.map((msg, index) => {
                 const isUser = msg.role === "user";
                 const isLast = index === messages.length - 1;
-                const isStreaming = isLast && !isUser && loading;
-                const isLastAssistant = index === lastAssistantActualIdx && citations.length > 0;
+                const isLivePreview = index >= completedMessages.length;
+                const isStreaming = !isUser && (isLivePreview || (isLast && loading));
+                const isLastAssistant = !isLivePreview && index === lastAssistantActualIdx && citations.length > 0;
 
                 return (
                   <div
@@ -780,14 +694,21 @@ export default function CopilotPage() {
                           <FormattedMessage 
                             content={msg.content} 
                             streaming={isStreaming} 
-                            citations={msg.citations || citations} 
+                            citations={isLivePreview ? [] : msg.citations || citations}
                             onCitationClick={(cite) => setActiveCitation(cite)}
                           />
                         )}
                       </div>
 
+                      {msg.is_live_voice && !!msg.citations?.length && (
+                        <details className="text-xs text-muted-foreground">
+                          <summary className="cursor-pointer py-1">Retrieved sources ({msg.citations.length})</summary>
+                          <CitationList citations={msg.citations} onCitationClick={setActiveCitation} />
+                        </details>
+                      )}
+
                       {/* Sources link — last AI message only */}
-                      {isLastAssistant && (
+                      {isLastAssistant && !msg.is_live_voice && (
                         <button
                           onClick={() => {
                             setShowSources(true);
@@ -842,8 +763,8 @@ export default function CopilotPage() {
 
         {/* ── Input Composer ── */}
         <div className="shrink-0 border-t border-border bg-card/60 backdrop-blur-sm p-3 pb-[calc(12px+56px+env(safe-area-inset-bottom,0px))] md:p-4">
-          <form onSubmit={handleSubmit} className="flex gap-2.5 max-w-3xl mx-auto items-end">
-            <div className="flex-1 flex flex-col">
+          <form onSubmit={handleSubmit} className="flex gap-1.5 sm:gap-2.5 max-w-3xl mx-auto items-end">
+            <div className="flex-1 min-w-0 flex flex-col">
               {previewUrl && (
                 <div className="mb-2 relative self-start">
                   <Image src={previewUrl} alt="Preview" width={80} height={80} unoptimized className="w-20 h-20 object-cover rounded-lg border border-border" />
@@ -924,43 +845,59 @@ export default function CopilotPage() {
                   type="text"
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
-                  placeholder={isTranscribing ? "Transcribing..." : isRecording ? "Listening..." : "Query equipment tags, specs, or procedures..."}
-                  disabled={loading || isTranscribing}
+                  aria-label="Copilot query"
+                  placeholder="Query equipment tags, specs, or procedures..."
+                  disabled={loading}
                   autoComplete="off"
                   autoCorrect="off"
                   spellCheck={false}
-                  className="flex-1 bg-transparent px-3 py-3 text-sm focus:outline-none text-foreground placeholder:text-muted-foreground/60 font-sans disabled:opacity-50"
+                  className="flex-1 min-w-0 bg-transparent px-3 py-3 text-sm focus:outline-none text-foreground placeholder:text-muted-foreground/60 font-sans disabled:opacity-50"
                 />
               </div>
             </div>
             
             <button
               type="button"
-              onClick={toggleRecording}
-              disabled={loading || isTranscribing}
+              onClick={isRecording ? voice.stop : voice.start}
+              disabled={loading || liveActive || (voiceBusy && !isRecording)}
               className={`shrink-0 h-12 w-12 rounded-xl border border-border items-center justify-center flex transition-all duration-150 ${
                 isRecording 
                   ? "bg-red-500/10 text-red-500 border-red-500/30 animate-pulse" 
                   : "bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground"
               }`}
-              title={isRecording ? "Stop recording" : "Voice input"}
+              aria-label={voiceButtonLabel}
+              title={voiceButtonLabel}
             >
-              {isTranscribing ? (
+              {voice.status === "requesting" || voice.status === "transcribing" ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : isRecording ? (
-                <div className="flex flex-col items-center justify-center">
-                   <Mic className="h-4 w-4 mb-0.5" />
-                   <span className="text-[9px] font-mono leading-none">{duration}s</span>
-                </div>
+                <Square className="h-4 w-4" />
               ) : (
                 <Mic className="h-4 w-4" />
               )}
             </button>
+            {!compareMode && (
+              <Button
+                type="button"
+                size="icon"
+                variant={liveActive ? "default" : "outline"}
+                className={`shrink-0 h-12 w-12 rounded-xl ${
+                  liveActive ? "" : "border-primary/30 bg-primary/10 text-primary hover:bg-primary/20"
+                }`}
+                aria-label={liveButtonLabel}
+                title={liveButtonLabel}
+                disabled={loading || voiceBusy}
+                onClick={liveActive ? live.stop : () => void live.start(completedMessages)}
+              >
+                {liveActive ? <Square className="h-4 w-4" /> : <AudioLines className="h-5 w-5" />}
+              </Button>
+            )}
             <Button
               type="submit"
-              disabled={loading || (!input.trim() && !selectedImage)}
+              aria-label="Send"
+              disabled={loading || voiceBusy || liveActive || (!input.trim() && !selectedImage)}
               size="lg"
-              className="shrink-0 min-h-[48px] px-5"
+              className="shrink-0 min-h-[48px] px-3 sm:px-5"
             >
               {loading ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -970,13 +907,43 @@ export default function CopilotPage() {
               <span className="hidden sm:inline ml-1">Send</span>
             </Button>
           </form>
-          {errorMsg && (
-            <div className="flex items-center gap-2 mt-2 pl-1 text-xs text-red-500">
-               <X className="h-3 w-3 cursor-pointer" onClick={() => setErrorMsg(null)} />
-               <span>{errorMsg}</span>
+          {!compareMode && (
+            <div className="max-w-3xl mx-auto text-xs">
+              <p role="status" className={liveActive || live.notice ? "mt-2 text-muted-foreground" : "sr-only"}>
+                {liveStatus || live.notice}
+              </p>
+              {live.error && <p role="alert" className="mt-2 text-red-500">{live.error}</p>}
             </div>
           )}
-          {executionTime !== null && !compareMode && !errorMsg && (
+          <div className="flex items-center gap-3 max-w-3xl mx-auto text-xs text-muted-foreground">
+            <p role="status" className={voiceBusy ? "mt-2" : "sr-only"}>
+              {voice.status === "requesting" && "Waiting for microphone access…"}
+              {isRecording && "Recording"}
+              {voice.status === "transcribing" && "Transcribing recording…"}
+            </p>
+            {isRecording && <span className="mt-2 font-mono">{voice.duration}/60s</span>}
+            {voiceBusy && (
+              <button
+                type="button"
+                className="mt-2 rounded px-2 py-1 text-foreground hover:bg-muted"
+                onClick={() => {
+                  voice.cancel();
+                  inputRef.current?.focus();
+                }}
+              >
+                Cancel voice input
+              </button>
+            )}
+          </div>
+          {voice.error && (
+            <div className="flex items-center gap-2 mt-2 max-w-3xl mx-auto text-xs text-red-500">
+              <span role="alert">{voice.error}</span>
+              <button type="button" aria-label="Dismiss voice error" className="p-1" onClick={voice.clearError}>
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          )}
+          {executionTime !== null && !compareMode && !voice.error && !voiceBusy && !live.error && !liveActive && !live.notice && (
             <p className="text-[10px] font-mono text-muted-foreground mt-2 max-w-3xl mx-auto text-center">
               Last response: {executionTime.toFixed(2)}s — hybrid graph + vector retrieval
             </p>
@@ -1059,7 +1026,7 @@ export default function CopilotPage() {
                   <div className="text-muted-foreground/60 truncate">Chunk: {activeCitation.chunk_id}</div>
                 )}
               </div>
-              <div className="p-3 rounded-lg border border-border bg-muted/20 font-mono text-xs text-foreground/80 leading-relaxed">
+              <div className="max-h-[45dvh] overflow-y-auto whitespace-pre-wrap break-words p-3 rounded-lg border border-border bg-muted/20 font-mono text-xs text-foreground/80 leading-relaxed">
                 &ldquo;{activeCitation.snippet}&rdquo;
               </div>
             </div>

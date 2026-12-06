@@ -1,5 +1,6 @@
 from fastapi import APIRouter, File, UploadFile, BackgroundTasks, HTTPException, Depends
 from neo4j import Session
+from app.core.config import settings
 from app.db.neo4j_connection import get_neo4j_session
 from app.services.ingestion_service import IngestionService
 from app.models.schemas import (
@@ -13,7 +14,16 @@ router = APIRouter()
 ingestion_service = IngestionService()
 
 
-@router.post("", response_model=IngestionTriggerResponse)
+def require_document_write_access() -> None:
+    if settings.PUBLIC_DEMO_MODE:
+        raise HTTPException(status_code=403, detail="Demo documents are read-only.")
+
+
+@router.post(
+    "",
+    response_model=IngestionTriggerResponse,
+    dependencies=[Depends(require_document_write_access)],
+)
 async def upload_document(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
@@ -93,7 +103,7 @@ def get_ingestion_status(
     )
 
 
-@router.delete("/{document_id}")
+@router.delete("/{document_id}", dependencies=[Depends(require_document_write_access)])
 def delete_document(document_id: str, session: Session = Depends(get_neo4j_session)):
     """Purges a document asset and its exclusively connected graph entity nodes."""
     try:

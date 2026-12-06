@@ -27,6 +27,8 @@ class RCAService:
     ) -> None:
         """Best-effort write to the audit history log. Never raises - a logging failure must
         not break the user-facing RCA response."""
+        if settings.PUBLIC_DEMO_MODE:
+            return
         try:
             HistoryRepository(session).log_query(
                 query_type="rca",

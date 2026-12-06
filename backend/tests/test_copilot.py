@@ -1,6 +1,74 @@
 import json
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from unittest.mock import MagicMock
+
+from app.api.v1.endpoints import copilot
+
+
+@pytest.fixture
+def transcription_client():
+    app = FastAPI()
+    app.include_router(copilot.router, prefix="/api/v1/copilot")
+    with TestClient(app) as client:
+        yield client
+
+
+@pytest.mark.parametrize(
+    ("upload_type", "provider_type"),
+    [
+        ("audio/webm;codecs=opus", "audio/webm"),
+        ("audio/mp4", "audio/m4a"),
+        ("application/octet-stream", "audio/webm"),
+    ],
+)
+def test_transcription_accepts_browser_recordings(
+    transcription_client, monkeypatch, upload_type, provider_type
+):
+    transcribe = AsyncMock(return_value="Check pump P-101.")
+    monkeypatch.setattr(copilot.ExtractionService, "transcribe_audio", transcribe)
+
+    response = transcription_client.post(
+        "/api/v1/copilot/transcribe", files={"file": ("recording", b"audio", upload_type)}
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"text": "Check pump P-101."}
+    transcribe.assert_awaited_once_with(b"audio", provider_type)
+
+
+@pytest.mark.parametrize(
+    ("content", "mime_type", "status_code"),
+    [(b"", "audio/webm", 400), (b"large", "audio/webm", 413), (b"image", "image/png", 415)],
+)
+def test_transcription_rejects_invalid_uploads(
+    transcription_client, monkeypatch, content, mime_type, status_code
+):
+    transcribe = AsyncMock()
+    monkeypatch.setattr(copilot.ExtractionService, "transcribe_audio", transcribe)
+    monkeypatch.setattr(copilot, "MAX_AUDIO_BYTES", 4)
+
+    response = transcription_client.post(
+        "/api/v1/copilot/transcribe", files={"file": ("recording", content, mime_type)}
+    )
+
+    assert response.status_code == status_code
+    transcribe.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("error", "status_code"), [(RuntimeError, 502), (TimeoutError, 504)])
+def test_transcription_handles_provider_errors(transcription_client, monkeypatch, error, status_code):
+    transcribe = AsyncMock(side_effect=error("provider diagnostic"))
+    monkeypatch.setattr(copilot.ExtractionService, "transcribe_audio", transcribe)
+
+    response = transcription_client.post(
+        "/api/v1/copilot/transcribe", files={"file": ("recording", b"audio", "audio/webm")}
+    )
+
+    assert response.status_code == status_code
+    assert "provider diagnostic" not in response.text
 
 
 def test_copilot_streaming_integration(client: TestClient, mock_neo4j_session: MagicMock):

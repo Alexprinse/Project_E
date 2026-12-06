@@ -1,8 +1,38 @@
-# Marg
+# MARG Voice
 
-An industrial knowledge terminal that transforms unstructured engineering documents into a navigable, queryable graph.
+MARG Voice helps industrial maintenance teams ask questions about equipment and procedures, hear an answer, and inspect the maintenance document that supports it. It extends the Project E knowledge graph with real-time voice, streaming captions, and chat-to-voice continuity.
 
-🎬 **[Watch Demo Video on YouTube](https://youtu.be/WlEtyPd_5gs)**
+**[Open the working prototype](https://marg-voice.cloud.run/copilot)** · Build with Google Gemini · Voice-Powered Enterprise Knowledge & Decision Agent
+
+## Try the prototype
+
+1. Open Copilot and send **“We’re reviewing pump P-101A using SOP-001.”**
+2. Click the **waveform icon** next to the microphone and allow microphone access. The microphone icon records dictation into the text composer.
+3. Ask **“What is its normal discharge pressure target?”**
+4. Listen for **450 psi** and open the `SOP-001.txt` citation. The conversation can resolve “its” from the preceding chat context.
+
+The hosted prototype opens without sign-in. The public demo serves a read-only document library and disables shared query history. Use the sample SOP for the walkthrough. Its figures are demonstration data.
+
+## How Live Voice works
+
+```mermaid
+flowchart LR
+    U["Copilot browser"] <-->|"Same-origin WebSocket"| B["FastAPI on Cloud Run"]
+    B <-->|"Speech and tool calls"| G["Gemini 3.8 Live"]
+    B -->|"Query embedding"| V["Voyage AI"]
+    B <-->|"Passages and equipment context"| N["Neo4j AuraDB"]
+    B -->|"Spoken audio"| C["Gemini 3.5 Transcribe Live"]
+    C -->|"Caption text"| B
+```
+
+- The browser sends up to ten recent chat messages when opening a voice session. Gemini Live can use them to resolve follow-up references.
+- For maintenance questions, Gemini calls MARG’s search tool. FastAPI retrieves vector and graph evidence, returns relevant passages, and sends source references to the interface.
+- Answer audio streams immediately as the backend receives it. A separate Gemini Transcribe Live stream generates captions from the spoken audio.
+- An inactive voice session closes after 15 seconds. The public demo was verified to answer the sample follow-up aloud and return the matching citation.
+
+### Google Cloud deployment
+
+Cloud Run hosts the Next.js frontend and FastAPI backend in one service. The frontend proxies HTTPS and WebSocket API traffic to the backend. The runtime service account authenticates to Gemini Live through Application Default Credentials. Secret Manager supplies the Neo4j, Gemini Developer API, and Voyage AI credentials. Deploy the public reviewer service with `PUBLIC_DEMO_MODE=true` on the backend to disable document writes and shared history.
 
 ## Problem Statement
 
@@ -18,7 +48,8 @@ Industrial maintenance and operations teams struggle with fragmented documentati
 - **Keyword search with side-by-side benchmarking**: Directly compare the Copilot's output against a traditional keyword search with real latency numbers and search comparisons.
 - **RCA Assistant**: Generates a structured 5-section root cause analysis from Failure nodes (Root Cause / Contributing Factors / Affected Equipment / Related Regulations / Recommended Action), fully cited.
 - **Equipment identification via photo**: Visual search reads visible equipment tags from uploaded photos or camera capture, looking up the matching graph entity automatically.
-- **Voice input**: Record queries via microphone and have them automatically transcribed into the input field.
+- **Voice input**: Record up to 60 seconds in Copilot. Stop to append an editable transcript to your draft, or cancel to discard the recording. Microphone access requires HTTPS or localhost.
+- **Live voice**: Start a real-time Gemini Live conversation in Copilot using up to 10 recent chat messages as context. MARG searches the same maintenance knowledge graph used by text chat, shows retrieved sources with each completed turn, and closes the microphone after 15 seconds of inactivity.
 - **Query history**: Persistent global log of past queries, answers, and citations for audit traceability (global by design as there is no user authentication).
 - **Interactive P&ID Graph Explorer**: 2D force-directed canvas with dynamic overlap prevention, chunk/isolated-node visibility toggles, and fuzzy search.
 - **Mobile-responsive UI**: Tested on real mobile devices (375px/768px breakpoints) with tailored touch-friendly navigation, bottom sheets, and responsive side-by-side toggles.
@@ -116,9 +147,11 @@ VOYAGE_API_KEY="your-voyage-api-key-here"
 > [!TIP]
 > **Mock Mode Fallback**: If `VOYAGE_API_KEY` is not provided (or set to `"mock-key-for-skeleton"`), the system automatically runs in **Mock Mode**. Vector embedding calls will return instant dummy vectors (`1024-dim`) to allow fast offline UI testing without triggering Voyage AI free-tier rate limits (`3 RPM / 10K TPM`). Similarly, omitting `GEMINI_API_KEY` triggers mock extraction responses.
 
+For **Live voice**, set `GOOGLE_CLOUD_PROJECT` in `backend/.env` to your Google Cloud project ID with the Vertex AI API enabled. The default voice model is `gemini-3.8-live` in `us-central1`. Reply audio is captioned by `gemini-3.5-transcribe-live` in the `us` multi-region, configurable with `GEMINI_CAPTION_LOCATION`. On your machine, sign in with `gcloud auth application-default login`. A deployed backend uses its runtime service account. The bundled Next.js configuration proxies API and WebSocket requests to the local backend on port 8000. Leave `NEXT_PUBLIC_API_URL` empty for this same-origin setup. After startup, upload `backend/sample-data/SOP-001.txt` from the Ingestion page and wait for indexing before testing the sample voice flow. Live voice uses the existing Neo4j and Voyage retrieval settings.
+
 ### 2. Sample Data
 
-Ready-to-use industrial test data is included in [`backend/sample-data/`](file:///Users/shalem/Documents/Project_E/backend/sample-data):
+Ready-to-use industrial test data is included in [`backend/sample-data/`](backend/sample-data/):
 - **`chevron_final_investigation_report.pdf`** – CSB Incident Investigation Report
 - **`dow_investigation_report.pdf`** – CSB Chemical Incident Report
 - **`equipment-inventory.xlsx`** – Structured equipment spreadsheet
@@ -133,7 +166,7 @@ Install dependencies for both frontend and backend from the root directory:
 make install
 ```
 
-### 3. Start Database
+### 4. Start Database
 
 Spin up the local Neo4j Docker container:
 
@@ -141,7 +174,7 @@ Spin up the local Neo4j Docker container:
 make docker-up
 ```
 
-### 4. Run Development Servers
+### 5. Run Development Servers
 
 Start both the FastAPI backend and Next.js frontend concurrently:
 
@@ -152,12 +185,12 @@ make dev
 - **Frontend**: http://localhost:3001
 - **Backend API**: http://localhost:8000
 
-### 5. Smoke Test
+### 6. Smoke Test
 
 Once running, verify the backend by hitting the health check endpoint:
 
 ```bash
-curl http://localhost:8000/health
+curl http://localhost:8000/api/v1/health
 ```
 
 ## Project Structure
